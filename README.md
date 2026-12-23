@@ -135,7 +135,8 @@ The Vercel backend uses Django ASGI and runs the same assistant **inline** inste
 of starting a separate FastAPI process; it does not use the Render startup script.
 The frontend Vercel project proxies `/api/*` to the backend so cookies stay on
 one browser origin. This is an experimental setup, not a production security
-review. No Vercel or Neon deployment has been tested or configured here.
+review. A deployment has been configured; the health check alone does not verify
+Neon or third-party providers.
 
 1. In Neon, choose the intended project, branch and database. In its **SQL
    Editor**, run the contents of `backend/scripts/init_postgres.sql` once. This
@@ -178,7 +179,18 @@ review. No Vercel or Neon deployment has been tested or configured here.
    allowlisted; a stable production domain is simpler.
 5. Check `/api/health` through the frontend, then test signup, logout, login,
    settings, map, route/search, and chat. An HTTP 200 from health alone does not
-   prove Neon or providers work. No real keys or hosted services were tested here.
+   prove Neon or providers work.
+
+##### Checking frontend–backend communication
+
+Open [the frontend health endpoint](https://treepland.vercel.app/api/health).
+The frontend's `/api/*` proxy forwards this request to the backend; a response
+such as `{"status": "ok", "service": "backend"}` confirms that the health
+request reached it. It does not verify the database, assistant, or external APIs.
+
+A **Not Found** response at [the backend root](https://tripland-backend.vercel.app/)
+is expected: the backend is an API, and its root URL has no page. To check the
+backend directly, open [its health endpoint](https://tripland-backend.vercel.app/api/health).
 
 Quotas use PostgreSQL, but backend requests arrive through the Vercel proxy and
 may share a peer address, causing unrelated visitors to share limits. They are
