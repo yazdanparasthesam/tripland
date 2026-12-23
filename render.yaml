@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: tripland-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt -r ai-service/requirements.txt
+    startCommand: bash deploy/start-render.sh
+    healthCheckPath: /api/health
+    envVars:
+      - key: DJANGO_DEBUG
+        value: '0'
+      - key: TRIPLAND_PUBLIC_MODE
+        value: '1'
+      - key: COOKIE_SECURE
+        value: '1'
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false
+      - key: TRUSTED_WRITE_ORIGINS
+        sync: false
+      - key: NESHAN_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
