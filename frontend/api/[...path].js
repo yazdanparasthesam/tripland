@@ -7,7 +7,15 @@ const ALLOWED_METHODS = new Map([
 ]);
 
 export default async function handler(req, res) {
-  const path = Array.isArray(req.query?.path) ? req.query.path.join('/') : String(req.query?.path || '');
+  // Vercel Functions do not consistently populate a catch-all query parameter.
+  // The URL path is authoritative; never use a user-supplied query string as a route.
+  let path;
+  try {
+    const pathname = new URL(req.url, 'https://gateway.invalid').pathname;
+    path = pathname.startsWith('/api/') ? pathname.slice(5) : '';
+  } catch {
+    return res.status(404).json({ detail: 'Not found' });
+  }
   if (!ALLOWED.has(path)) return res.status(404).json({ detail: 'Not found' });
   if (!ALLOWED_METHODS.get(path).includes(req.method)) return res.status(405).json({ detail: 'Method not allowed' });
   let backend;
