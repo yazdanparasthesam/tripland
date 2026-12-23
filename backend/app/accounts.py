@@ -1,4 +1,4 @@
-"""Development SQLite account store, compatible with the pre-Django prototype.
+"""Account store with local SQLite and optional PostgreSQL support.
 
 This preserves existing users and sessions; it is not Django's auth ORM and is
 not a substitute for production-grade identity and abuse controls.
@@ -14,17 +14,45 @@ import time
 
 from django.http import JsonResponse
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+
 DB_PATH = os.environ.get('TRIPLAND_DB', str(Path(__file__).resolve().parents[1] / 'tripland.sqlite3'))
 SESSION_SECONDS = 60 * 60 * 24 * 7
 
 
+def postgres_enabled():
+    return bool(os.environ.get('DATABASE_URL', '').strip())
+
+
+class PostgresConnection:
+    """Minimal adapter for the parameterized queries used by account views."""
+    def __init__(self, db):
+        self.db = db
+
+    def execute(self, query, params=()):
+        return self.db.execute(query.replace('?', '%s'), params)
+
+    def commit(self):
+        self.db.commit()
+
+
 @contextmanager
 def connect():
-    """Open the legacy account database, create missing tables, and close it safely."""
+    """Use PostgreSQL when configured; otherwise preserve the local SQLite store."""
+    if postgres_enabled():
+        if psycopg is None:
+            raise RuntimeError('Install psycopg to use DATABASE_URL')
+        with psycopg.connect(os.environ['DATABASE_URL'], row_factory=dict_row, connect_timeout=10) as db:
+            yield PostgresConnection(db)
+        return
     db = sqlite3.connect(DB_PATH, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA foreign_keys = ON')
-    db.execute('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, theme TEXT NOT NULL DEFAULT "light")')
+    db.execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL, theme TEXT NOT NULL DEFAULT 'light')")
     db.execute('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL)')
     db.commit()
     try:
@@ -32,6 +60,10 @@ def connect():
             yield db
     finally:
         db.close()
+
+
+def integrity_errors():
+    return (sqlite3.IntegrityError, psycopg.IntegrityError) if psycopg else (sqlite3.IntegrityError,)
 
 
 def derive(password, salt):
