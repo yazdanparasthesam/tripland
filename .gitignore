@@ -226,3 +226,6 @@ dist/
 # Local account data
 *.sqlite3
 *.sqlite3-*
+
+# Exclude the discarded homework research draft.
+/homework5_research_ideas.md
