@@ -7,6 +7,7 @@ SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'development-only-not-for-produ
 DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1],.e2b.app').split(',')
 ROOT_URLCONF = 'config.urls'
+ASGI_APPLICATION = 'config.asgi.application'
 MIDDLEWARE = ['django.middleware.security.SecurityMiddleware', 'app.middleware.JsonWriteProtection']
 INSTALLED_APPS = []
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': os.environ.get('TRIPLAND_DB', str(BASE_DIR / 'tripland.sqlite3'))}}
@@ -28,3 +29,10 @@ if TRIPLAND_PUBLIC_MODE:
         raise RuntimeError('Public mode requires COOKIE_SECURE=1.')
     if not os.environ.get('DJANGO_ALLOWED_HOSTS') or '*' in ALLOWED_HOSTS:
         raise RuntimeError('Public mode requires explicit DJANGO_ALLOWED_HOSTS.')
+
+# Serverless filesystems cannot persist SQLite and the companion process is absent.
+if os.environ.get('VERCEL') == '1':
+    if not TRIPLAND_PUBLIC_MODE or not os.environ.get('DATABASE_URL', '').strip():
+        raise RuntimeError('Vercel requires public mode and PostgreSQL DATABASE_URL.')
+    if os.environ.get('AI_SERVICE_MODE') != 'inline':
+        raise RuntimeError('Vercel requires AI_SERVICE_MODE=inline.')
