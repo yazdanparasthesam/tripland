@@ -37,7 +37,10 @@ class JsonWriteProtection:
                     return JsonResponse({'detail': 'Request too large'}, status=413)
             except RequestDataTooBig:
                 return JsonResponse({'detail': 'Request too large'}, status=413)
-            if not allowed(request):
+            quota = allowed(request)
+            if quota is None:
+                return JsonResponse({'detail': 'Rate limit storage unavailable'}, status=503)
+            if not quota:
                 response = JsonResponse({'detail': 'Too many requests'}, status=429)
                 response['Retry-After'] = str(LIMITS.get(request.path, (0, 60))[1])
                 return response

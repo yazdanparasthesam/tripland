@@ -5,7 +5,6 @@ import math
 import os
 from pathlib import Path
 import secrets
-import sqlite3
 
 import httpx
 from django.http import HttpResponse, JsonResponse
@@ -178,14 +177,15 @@ def signup(request):
     email, password, name = fields
     salt = secrets.token_hex(16)
     password_hash = accounts.derive(password, salt)
-    with accounts.connect() as db:
-        try:
-            cursor = db.execute('INSERT INTO users (email, name, salt, password_hash) VALUES (?, ?, ?, ?)', (email, name, salt, password_hash))
-            response = JsonResponse(accounts.public_user(db, cursor.lastrowid), status=201)
-            accounts.create_session(request, response, db, cursor.lastrowid)
+    try:
+        with accounts.connect() as db:
+            cursor = db.execute('INSERT INTO users (email, name, salt, password_hash) VALUES (?, ?, ?, ?) RETURNING id', (email, name, salt, password_hash))
+            user_id = cursor.fetchone()['id']
+            response = JsonResponse(accounts.public_user(db, user_id), status=201)
+            accounts.create_session(request, response, db, user_id)
             return response
-        except sqlite3.IntegrityError:
-            return error('Email is already registered', 409)
+    except accounts.integrity_errors():
+        return error('Email is already registered', 409)
 
 
 @require_POST

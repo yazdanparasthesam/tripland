@@ -1,4 +1,4 @@
-"""Small SQLite-backed abuse limit for a single experimental server instance."""
+"""Storage-backed abuse limits for experimental deployments."""
 import hashlib
 import sqlite3
 import time
@@ -23,6 +23,19 @@ def allowed(request):
     peer = request.META.get('REMOTE_ADDR', '') or 'unknown'
     key = hashlib.sha256(f'{request.path}|{peer}'.encode()).hexdigest()
     now = int(time.time())
+    if accounts.postgres_enabled():
+        try:
+            # One atomic upsert serializes competing updates to the same key.
+            with accounts.connect() as db:
+                row = db.execute('''INSERT INTO request_limits (key, window_start, count)
+                    VALUES (?, ?, 1) ON CONFLICT (key) DO UPDATE SET
+                    window_start = CASE WHEN request_limits.window_start <= ? THEN ? ELSE request_limits.window_start END,
+                    count = CASE WHEN request_limits.window_start <= ? THEN 1 ELSE request_limits.count + 1 END
+                    RETURNING count''', (key, now, now - window, now, now - window)).fetchone()
+                return row['count'] <= limit
+        except (accounts.psycopg.Error, OSError):
+            # Fail closed, but distinguish an outage from a quota violation.
+            return None
     db = sqlite3.connect(accounts.DB_PATH, timeout=5, isolation_level=None)
     try:
         db.execute('CREATE TABLE IF NOT EXISTS request_limits (key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
@@ -42,6 +55,6 @@ def allowed(request):
     except sqlite3.Error:
         db.rollback()
         # Fail closed if storage is unavailable rather than bypassing quotas.
-        return False
+        return None
     finally:
         db.close()

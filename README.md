@@ -110,3 +110,26 @@ Setup after the changes are available in the deployment branch:
 3. Once both exact hostnames are known, set the Render allowlists and deploy both. `TRUSTED_WRITE_ORIGINS` is a comma-separated list of exact HTTPS frontend origins; preview URLs must be individually allowlisted or disabled. Health endpoints do not require a browser Origin. Test signup/login/logout, map, route and chat end-to-end, including cookies through the Vercel proxy. We have not tested the actual hosted integration or third-party API reachability from Render.
 
 Public mode (`TRIPLAND_PUBLIC_MODE=1`) fails startup unless debugging is disabled, a non-default secret of at least 32 characters, explicit host/origin allowlists and secure cookies are configured. Mutating endpoints require JSON and an allowed Origin, reject cross-site browser requests, and apply small SQLite-backed request quotas for login, signup and provider-consuming endpoints. The ASGI process does not trust proxy-supplied IP headers; consequently several users behind Render's proxy can share a quota. Quotas are local to one instance and reset on ephemeral-storage loss; distributed attackers and multi-instance use require a proper edge WAF/distributed limiter, plus abuse monitoring, account verification/recovery and a security review. Direct calls to the Render host can forge HTTP headers: origin validation protects browsers, not unauthenticated API quota from malicious clients. Do not expose real-user data until these gaps are addressed. Do not enable more than one instance with local SQLite. Render's free spin-down can also cause the first request to time out; retry after startup.
+
+### Neon PostgreSQL (accounts and rate limits)
+
+Local development defaults to SQLite. Set `DATABASE_URL` to a Neon PostgreSQL
+connection string to use PostgreSQL instead; use the pooled connection string
+with TLS (`sslmode=require`) for serverless environments. Keep this URL secret,
+never commit it or send it in chat. Install `backend/requirements.txt`, then run
+`python backend/scripts/init_postgres.py` once with `DATABASE_URL` in your
+local environment before directing traffic to the database. The initializer is
+idempotent for a new database; it is not a schema migration system.
+
+This does **not** copy existing SQLite accounts or sessions. They remain in the
+local file, and Neon starts empty. Back up local data and plan a separate tested
+migration before moving existing users. PostgreSQL rate limits are shared across
+instances, but the IP identity depends on deployment/proxy configuration; the
+existing gateway may cause visitors to share a quota. Use an edge WAF and do not
+consider these limits complete public-production protection. Old rate-limit rows
+should be periodically removed (for example those older than one hour).
+
+Neon replaces storage only: Vercel deployment still requires adapting the Django
+and AI services to serverless execution and configuring frontend/API routing,
+origins, server secrets, and provider keys. Do not deploy the Render process
+startup script to Vercel. No live Neon connection is configured by this change.
