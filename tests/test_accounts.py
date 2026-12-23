@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import django
-from django.test import Client
+from django.test import Client, override_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
@@ -43,6 +43,25 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/auth/login', {'email':data['email'], 'password':'wrong-pass'}, content_type='application/json').status_code, 401)
         self.assertEqual(self.client.post('/api/auth/login', {'email':data['email'], 'password':data['password']}, content_type='application/json').json()['name'], 'علی')
         self.assertEqual(self.client.get('/api/auth/me').json()['theme'], 'dark')
+
+    @override_settings(TRIPLAND_PUBLIC_MODE=True, TRUSTED_WRITE_ORIGINS=('https://tripland.example',))
+    def test_public_write_origin_required_and_exact(self):
+        payload = {'email': 'x@example.com', 'password': '12345678'}
+        self.assertEqual(self.client.post('/api/auth/login', payload, content_type='application/json').status_code, 403)
+        self.assertEqual(self.client.post('/api/auth/login', payload, content_type='application/json', HTTP_ORIGIN='https://tripland.example.attacker.invalid').status_code, 403)
+        self.assertEqual(self.client.post('/api/auth/login', payload, content_type='application/json', HTTP_ORIGIN='https://tripland.example').status_code, 401)
+
+    def test_login_quota_is_shared_despite_spoofed_forwarded_ip(self):
+        payload = {'email': 'missing@example.com', 'password': 'wrongpassword'}
+        for i in range(10):
+            result = self.client.post('/api/auth/login', payload, content_type='application/json', HTTP_X_FORWARDED_FOR=f'192.0.2.{i}')
+            self.assertEqual(result.status_code, 401)
+        result = self.client.post('/api/auth/login', payload, content_type='application/json', HTTP_X_FORWARDED_FOR='192.0.2.200')
+        self.assertEqual(result.status_code, 429)
+
+    def test_rejects_oversized_json(self):
+        result = self.client.post('/api/auth/login', '{"x":"' + 'a' * 20000 + '"}', content_type='application/json')
+        self.assertEqual(result.status_code, 413)
 
     def test_anonymous_cannot_change_settings_and_cross_site_rejected(self):
         """Anonymous settings changes and cross-site writes are rejected."""

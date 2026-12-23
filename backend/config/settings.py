@@ -12,3 +12,19 @@ INSTALLED_APPS = []
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': os.environ.get('TRIPLAND_DB', str(BASE_DIR / 'tripland.sqlite3'))}}
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 USE_TZ = True
+
+# Public mode is opt-in and fails closed if critical configuration is absent.
+TRIPLAND_PUBLIC_MODE = os.environ.get('TRIPLAND_PUBLIC_MODE', '0') == '1'
+TRUSTED_WRITE_ORIGINS = tuple(origin.strip().rstrip('/') for origin in os.environ.get('TRUSTED_WRITE_ORIGINS', '').split(',') if origin.strip())
+DATA_UPLOAD_MAX_MEMORY_SIZE = 16384
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+if TRIPLAND_PUBLIC_MODE:
+    if DEBUG or SECRET_KEY == 'development-only-not-for-production' or len(SECRET_KEY) < 32:
+        raise RuntimeError('Public mode requires DJANGO_DEBUG=0 and a strong DJANGO_SECRET_KEY.')
+    if not TRUSTED_WRITE_ORIGINS or any(not origin.startswith('https://') for origin in TRUSTED_WRITE_ORIGINS):
+        raise RuntimeError('Public mode requires explicit HTTPS TRUSTED_WRITE_ORIGINS.')
+    if os.environ.get('COOKIE_SECURE') != '1':
+        raise RuntimeError('Public mode requires COOKIE_SECURE=1.')
+    if not os.environ.get('DJANGO_ALLOWED_HOSTS') or '*' in ALLOWED_HOSTS:
+        raise RuntimeError('Public mode requires explicit DJANGO_ALLOWED_HOSTS.')

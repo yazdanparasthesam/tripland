@@ -1,22 +1,47 @@
-"""Protect browser-originated API mutations against cross-site form posts."""
+"""Protect public API writes and limit abuse in a single-instance deployment."""
+from urllib.parse import urlsplit
+
+from django.conf import settings
+from django.core.exceptions import RequestDataTooBig
 from django.http import JsonResponse
+
+from .ratelimit import allowed, LIMITS
 
 
 class JsonWriteProtection:
-    """Require JSON for API writes and reject requests marked cross-site by browsers.
-
-    This development measure complements SameSite cookies; a production deployment
-    needs a reviewed CSRF policy, TLS, trusted proxy configuration and rate limits.
-    """
+    """Reject untrusted origins and oversized writes, then apply local quotas."""
     def __init__(self, get_response):
-        """Store the next callable in Django's middleware chain."""
         self.get_response = get_response
 
     def __call__(self, request):
-        """Validate mutating API requests before calling the downstream view."""
         if request.path.startswith('/api/') and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
             if request.headers.get('sec-fetch-site') == 'cross-site':
                 return JsonResponse({'detail': 'Cross-site request rejected'}, status=403)
             if request.content_type != 'application/json':
                 return JsonResponse({'detail': 'JSON required'}, status=415)
-        return self.get_response(request)
+            origin = request.headers.get('origin')
+            if origin:
+                try:
+                    parsed = urlsplit(origin)
+                    valid = parsed.scheme in ('https', 'http') and parsed.netloc and not parsed.path and not parsed.query and not parsed.fragment and not parsed.username
+                except ValueError:
+                    return JsonResponse({'detail': 'Origin rejected'}, status=403)
+                if not valid or (settings.TRUSTED_WRITE_ORIGINS and origin not in settings.TRUSTED_WRITE_ORIGINS):
+                    return JsonResponse({'detail': 'Origin rejected'}, status=403)
+                if not settings.TRUSTED_WRITE_ORIGINS and parsed.netloc != request.get_host():
+                    return JsonResponse({'detail': 'Origin rejected'}, status=403)
+            elif settings.TRIPLAND_PUBLIC_MODE:
+                return JsonResponse({'detail': 'Origin required'}, status=403)
+            try:
+                if len(request.body) > 16384:
+                    return JsonResponse({'detail': 'Request too large'}, status=413)
+            except RequestDataTooBig:
+                return JsonResponse({'detail': 'Request too large'}, status=413)
+            if not allowed(request):
+                response = JsonResponse({'detail': 'Too many requests'}, status=429)
+                response['Retry-After'] = str(LIMITS.get(request.path, (0, 60))[1])
+                return response
+        response = self.get_response(request)
+        if request.path.startswith('/api/'):
+            response['Cache-Control'] = 'no-store'
+        return response
