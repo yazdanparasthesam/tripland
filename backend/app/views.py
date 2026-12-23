@@ -11,7 +11,7 @@ from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from django.views.static import serve
 
-from . import accounts
+from . import accounts, assistant
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / 'frontend' / 'dist'
 
@@ -44,6 +44,11 @@ def chat(request):
     data = json_body(request)
     if not data or not isinstance(data.get('destination'), str) or not 1 <= len(data['destination']) <= 100 or not isinstance(data.get('message'), str) or not 1 <= len(data['message']) <= 2000:
         return error('Invalid request', 422)
+    if os.environ.get('AI_SERVICE_MODE') == 'inline':
+        try:
+            return JsonResponse(assistant.reply(data['destination'], data['message']))
+        except assistant.ProviderError as exc:
+            return error(str(exc), 503)
     url = os.environ.get('AI_SERVICE_URL', 'http://127.0.0.1:8001').rstrip('/')
     try:
         response = httpx.post(f'{url}/chat', json={'destination': data['destination'], 'message': data['message']}, timeout=30.0)

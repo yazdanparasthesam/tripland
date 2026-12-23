@@ -6,7 +6,7 @@ A Persian RTL trip-planning prototype, organized as three independently runnable
 
 - `frontend/` — React + Vite interface and Neshan Mapbox GL map.
 - `backend/` — Django public API gateway; forwards chat requests to the AI service.
-- `ai-service/` — FastAPI service with an initial LangGraph containing two deterministic demo nodes.
+- `ai-service/` — FastAPI wrapper around the shared assistant, with an illustrative demo fallback.
 - `docs/` — architecture and phased implementation plan.
 
 ## Local development
@@ -129,7 +129,61 @@ existing gateway may cause visitors to share a quota. Use an edge WAF and do not
 consider these limits complete public-production protection. Old rate-limit rows
 should be periodically removed (for example those older than one hour).
 
-Neon replaces storage only: Vercel deployment still requires adapting the Django
-and AI services to serverless execution and configuring frontend/API routing,
-origins, server secrets, and provider keys. Do not deploy the Render process
-startup script to Vercel. No live Neon connection is configured by this change.
+#### Vercel + Neon (two projects, experimental)
+
+The Vercel backend uses Django ASGI and runs the same assistant **inline** instead
+of starting a separate FastAPI process; it does not use the Render startup script.
+The frontend Vercel project proxies `/api/*` to the backend so cookies stay on
+one browser origin. This is an experimental setup, not a production security
+review. No Vercel or Neon deployment has been tested or configured here.
+
+1. In Neon, choose the intended project, branch and database. In its **SQL
+   Editor**, run the contents of `backend/scripts/init_postgres.sql` once. This
+   creates empty tables and will not migrate SQLite users. Back up first if you
+   already have tables with these names; the script is not a schema migration.
+2. In Vercel, import this repository as **two projects** using the branch/commit
+   containing this setup. For the backend set Root Directory to `backend` and
+   Framework Preset to Django. The ASGI entrypoint is configured in settings
+   and `pyproject.toml`. For the frontend set Root Directory to `frontend`,
+   Framework Preset to Vite, install command `npm ci`, build command `npm run
+   build`, and output directory `dist`. Do not expose the local AI service.
+3. Set backend environment variables privately in Vercel's Project Settings →
+   Environment Variables, selecting the intended environment (Production or
+   Preview), then redeploy after changes:
+
+   | Name | Value |
+   | --- | --- |
+   | `DATABASE_URL` | Neon **pooled** connection string for the same database and branch used in step 1, including `sslmode=require` |
+   | `DJANGO_SECRET_KEY` | A new random secret of at least 32 characters |
+   | `DJANGO_DEBUG` | `0` |
+   | `TRIPLAND_PUBLIC_MODE` | `1` |
+   | `COOKIE_SECURE` | `1` |
+   | `AI_SERVICE_MODE` | `inline` |
+   | `DJANGO_ALLOWED_HOSTS` | Exact backend hostname, without scheme or path |
+   | `TRUSTED_WRITE_ORIGINS` | Exact frontend HTTPS origin, without a trailing slash |
+   | `NESHAN_API_KEY` | Server-side Neshan key with route/search access |
+   | `GROQ_API_KEY` | Optional server-side Groq key; without it chat uses labelled demo mode |
+
+   Generate the Django secret locally, for example with `python -c "import
+   secrets; print(secrets.token_urlsafe(48))"`; enter it only in the Vercel UI.
+   Never paste any secret in chat or commit it. The backend deliberately fails
+   startup on Vercel without public mode, PostgreSQL, and inline AI enabled.
+4. Set frontend environment variables: `TRIPLAND_BACKEND_URL` to the backend's
+   exact stable HTTPS origin (no path or slash) and `VITE_NESHAN_WEB_KEY` to a
+   separate domain-restricted Neshan web-map key. The web-map key is embedded in
+   the browser bundle and is **not secret**. Redeploy the frontend after changes.
+   Hostnames may be assigned only after project creation: create both projects,
+   check their Domains, set the exact values above, then redeploy. Initial builds
+   can fail until settings are complete. Avoid preview URLs unless separately
+   allowlisted; a stable production domain is simpler.
+5. Check `/api/health` through the frontend, then test signup, logout, login,
+   settings, map, route/search, and chat. An HTTP 200 from health alone does not
+   prove Neon or providers work. No real keys or hosted services were tested here.
+
+Quotas use PostgreSQL, but backend requests arrive through the Vercel proxy and
+may share a peer address, causing unrelated visitors to share limits. They are
+not a replacement for an edge WAF, distributed abuse protection, authentication
+hardening, backups or a security review. Neon Auth, AI Gateway, object storage,
+Functions and Realtime are **not** integrated by this setup. Local gallery
+photos/comments and saved trips remain in individual browsers.
+
